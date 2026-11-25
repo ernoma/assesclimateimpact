@@ -10,7 +10,7 @@
 name=Ilmastovaikutusten arviointityökalu
 qgisMinimumVersion=3.0
 description=Tampereen tulevaisuuden yhdyskuntarakenteen ilmastovaikutusten arviointityökalu
-version=0.3
+version=0.4
 author=Gispo Ltd.
 email=mikael@gispo.fi
 

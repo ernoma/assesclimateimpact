@@ -44,12 +44,13 @@ import psycopg2
 import datetime, getpass
 import re
 import traceback
-from configparser import ConfigParser
 from .ykr_tool_dictionaries import YKRToolDictionaries
 from .ykr_tool_tasks import QueryTask
-from .createdbconnection import createDbConnection
+from .database_connection import YKRDatabaseConnection
 from .ykr_zones_stats import YKRZonesStats
 from .ykr_tool_upload_layer import YKRToolUploadLayer
+
+from .ykr_tool_region import YKRToolRegion
 
 from .carbon_map import CarbonMap
 from .carbon_map_co2_emissions import CarbonMapCO2Emissions
@@ -92,20 +93,15 @@ class YKRTool:
         self.actions = []
         self.menu = self.tr(u'&CO2 Emissions Tool')
 
-        self.conn = None
-        self.connParams = None
-
-        self.loadDatabaseConnectionSettingsAutomatically = True if QSettings().value("/YKRTool/loadDatabaseConnectionSettingsAutomatically", "True", type=str).lower() == 'true' else False
-        if self.loadDatabaseConnectionSettingsAutomatically:
-            configFilePath = QSettings().value("/YKRTool/configFilePath", "", type=str)
-            if configFilePath != "":
-                self.connParams = self.parseConfigFile(configFilePath)
 
         self.rememberCalculationSettingsBetweenRuns = True if QSettings().value("/YKRTool/rememberCalculationSettingsBetweenRuns", "True", type=str).lower() == 'true' else False
 
         self.rememberCalculationSettingsExitingQGIS = True if QSettings().value("/YKRTool/rememberCalculationSettingsExitingQGIS", "True", type=str).lower() == 'true' else False
         # * if true then store to QSettings and load from QSettings when exiting & starting
         # * if false then do not load  from QSettings and store to QSettings when starting & exiting
+
+        self.addResultLayersToRoot = True if QSettings().value("/YKRTool/addResultLayersToRoot", "True", type=str).lower() == 'true' else False
+        
 
         self.tableNames = {}
 
@@ -115,8 +111,9 @@ class YKRTool:
 
         self.mainDialog = uic.loadUi(os.path.join(self.plugin_dir, 'ui', 'ykr_tool_main.ui'))
         self.userSettingsDialog = uic.loadUi(os.path.join(self.plugin_dir, 'ui', 'ykr_tool_user_settings.ui'))
-        self.databaseSettingsDialog = uic.loadUi(os.path.join(self.plugin_dir, 'ui', 'ykr_tool_db_settings.ui'))
+        # self.databaseSettingsDialog = uic.loadUi(os.path.join(self.plugin_dir, 'ui', 'ykr_tool_db_settings.ui'))
         self.infoDialog = uic.loadUi(os.path.join(self.plugin_dir, 'ui', 'ykr_tool_info.ui'))
+        self.visualizationsDialog = uic.loadUi(os.path.join(self.plugin_dir, 'ui', 'ykr_tool_visualizations.ui'))
 
         self.NameOfTheCO2EstimationRun = None
 
@@ -128,7 +125,13 @@ class YKRTool:
         self.ykrJobsLayer = None
 
         self.ykrToolDictionaries = YKRToolDictionaries(self.iface, locale)
-        self.ykrZonesStats = YKRZonesStats(self.ykrToolDictionaries, self.connParams, self.iface)
+
+        self.databaseConnection = YKRDatabaseConnection(self.iface)
+
+        self.ykrZonesStats = YKRZonesStats(self.ykrToolDictionaries, self.databaseConnection, self.iface)
+
+        self.ykrToolRegion = YKRToolRegion(self.iface, self.databaseConnection, self.ykrToolDictionaries, self.infoDialog)
+
         self.carbonMap = CarbonMap(self.ykrToolDictionaries, self.plugin_dir, self.iface)
         self.carbonMapCO2Emissions = CarbonMapCO2Emissions(self.ykrToolDictionaries, self.plugin_dir, self.iface)
 
@@ -263,6 +266,14 @@ class YKRTool:
         icon_path = ':/plugins/ykr_tool/icon.png'
         self.add_action(
             icon_path,
+            text=self.tr(u'Tampere City Region CO2 calculation'),
+            callback=self.ykrToolRegion.runCityRegion,
+            parent=self.iface.mainWindow())
+
+        
+        icon_path = ':/plugins/ykr_tool/icon.png'
+        self.add_action(
+            icon_path,
             text=self.tr(u'Import Carbon Map Result(s)'),
             callback=self.carbonMap.importCarbonMapResults,
             parent=self.iface.mainWindow())
@@ -288,6 +299,14 @@ class YKRTool:
             text=self.tr(u'Import Ihku Infra Cost Management Project Data'),
             callback=self.IhkuInfraCostService.importData,
             parent=self.iface.mainWindow())
+
+        icon_path = ':/plugins/ykr_tool/icon.png'
+        self.add_action(
+            icon_path,
+            text=self.tr(u'Create Visualizations for the Selected Layer'),
+            callback=self.displayVisualizationsDialog,
+            parent=self.iface.mainWindow())
+        
         
         # self.add_action(
         #     icon_path,
@@ -307,6 +326,8 @@ class YKRTool:
                 self.tr(u'&CO2 Emissions Tool'),
                 action)
             self.iface.removeToolBarIcon(action)
+
+        self.databaseConnection.close()
 
 
     def run(self):
@@ -348,13 +369,10 @@ class YKRTool:
     def preProcess(self):
         self.resultLayers = []
         '''Starts calculation'''
-        if not self.connParams:
+        if not self.databaseConnection.getConnParams():
             self.iface.messageBar().pushMessage(self.tr('Database connection not setup'), Qgis.Critical, duration=0)
             return False
-            # configFilePath = QSettings().value("/YKRTool/configFilePath", "", type=str)
-            # self.connParams = self.parseConfigFile(configFilePath)
-        self.conn = createDbConnection(self.connParams)
-        self.cur = self.conn.cursor()
+        self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         self.sessionParams = self.generateSessionParameters()
         self.readProcessingInput()
         return True
@@ -375,11 +393,11 @@ class YKRTool:
         names = self.ykrToolDictionaries.getPITKOScenarioNames()
         md.pitkoScenario.addItems(names)
 
-        names = self.ykrToolDictionaries.getEmissionAllocationMethodNames()
-        md.emissionsAllocation.addItems(names)
+        # names = self.ykrToolDictionaries.getEmissionAllocationMethodNames()
+        # md.emissionsAllocation.addItems(names)
 
-        names = self.ykrToolDictionaries.getElectricityTypeNames()
-        md.elecEmissionType.addItems(names)
+        # names = self.ykrToolDictionaries.getElectricityTypeNames()
+        # md.elecEmissionType.addItems(names)
 
         #md.checkBoxOnlySelectedFeats.setEnabled(False)
         md.futureBox.setEnabled(False)
@@ -399,7 +417,7 @@ class YKRTool:
 
         md.pushButtonRestoreDefaultCalculationSettings.clicked.connect(self.restoreDefaultCalculationSettings)
         md.buttonUserSettings.clicked.connect(self.displayUserSettingsDialog)
-        md.buttonDatabaseSettings.clicked.connect(self.displayDatabaseSettingsDialog)
+        md.buttonDatabaseSettings.clicked.connect(self.databaseConnection.displayDatabaseSettingsDialog)
         md.infoButton.clicked.connect(lambda: self.infoDialog.show())
 
         # md.mapLayerComboBoxYkrPop.hide()
@@ -425,6 +443,12 @@ class YKRTool:
         md.checkBoxVisualizeSustainableUrbanStructure.clicked.connect(self.handleVisualizeSustainableUrbanStructureToggle)
         md.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.clicked.connect(self.handleAddQuickchartIoLinksOfRelativeEmissionsByZoneToggle)
 
+        self.visualizationsDialog.checkBoxCalculateEmissionsPerPerson.clicked.connect(self.handleCalculateEmissionsPerPersonToggleVisualizationsDialog)
+        self.visualizationsDialog.checkBoxCalculateEmissionsPerJob.clicked.connect(self.handleCalculateEmissionsPerJobToggleVisualizationsDialog)
+        self.visualizationsDialog.checkBoxCalculateEmissionsPerFloorSpaceSquares.clicked.connect(self.handleCalculateEmissionsPerFloorSpaceSquaresToggleVisualizationsDialog)
+        self.visualizationsDialog.checkBoxVisualizeTrafficEmissions.clicked.connect(self.handleVisualizeTrafficEmissionsToggleVisualizationsDialog)
+        self.visualizationsDialog.checkBoxVisualizeSustainableUrbanStructure.clicked.connect(self.handleVisualizeSustainableUrbanStructureToggleVisualizationsDialog)
+        self.visualizationsDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.clicked.connect(self.handleAddQuickchartIoLinksOfRelativeEmissionsByZoneToggleVisualizationsDialog)
 
     def calculationDialogFinished(self):
         # tallenna aina, kun käyttäjä sulkee laskentaikkunan (finished-signaali)
@@ -489,12 +513,12 @@ class YKRTool:
         #
         md.checkBoxIncludeLongDistance.setChecked(True)
         md.checkBoxIncludeBusinessTravel.setChecked(True)
-        md.emissionsAllocation.clear()
-        names = self.ykrToolDictionaries.getEmissionAllocationMethodNames()
-        md.emissionsAllocation.addItems(names)
-        md.elecEmissionType.clear()
-        names = self.ykrToolDictionaries.getElectricityTypeNames()
-        md.elecEmissionType.addItems(names)
+        # md.emissionsAllocation.clear()
+        # names = self.ykrToolDictionaries.getEmissionAllocationMethodNames()
+        # md.emissionsAllocation.addItems(names)
+        # md.elecEmissionType.clear()
+        # names = self.ykrToolDictionaries.getElectricityTypeNames()
+        # md.elecEmissionType.addItems(names)
         md.checkBoxNokianMyllyCO2Zeroed.setChecked(True)
         md.checkBoxCalculateEmissionsPerPerson.setChecked(True)
         md.checkBoxCalculateEmissionsPerJob.setChecked(True)
@@ -637,15 +661,15 @@ class YKRTool:
         md.checkBoxIncludeLongDistance.setChecked(True if QSettings().value("/YKRTool/IncludeLongDistance", "True", type=str).lower() == 'true' else False)
         md.checkBoxIncludeBusinessTravel.setChecked(True if QSettings().value("/YKRTool/IncludeBusinessTravel", "True", type=str).lower() == 'true' else False)
 
-        emissionsAllocationName = QSettings().value("/YKRTool/emissionsAllocationName", "", type=str)
-        if emissionsAllocationName != "":
-            emissionsAllocationPredefinedName = self.ykrToolDictionaries.getPredefinedEmissionAllocationMethodName(emissionsAllocationName)
-            md.emissionsAllocation.setCurrentText(emissionsAllocationPredefinedName)
+        # emissionsAllocationName = QSettings().value("/YKRTool/emissionsAllocationName", "", type=str)
+        # if emissionsAllocationName != "":
+        #     emissionsAllocationPredefinedName = self.ykrToolDictionaries.getPredefinedEmissionAllocationMethodName(emissionsAllocationName)
+        #     md.emissionsAllocation.setCurrentText(emissionsAllocationPredefinedName)
 
-        ElectricityTypeName = QSettings().value("/YKRTool/ElectricityTypeName", "", type=str)
-        if ElectricityTypeName != "":
-            ElectricityTypePredefinedName = self.ykrToolDictionaries.getPredefinedElectricityTypeName(ElectricityTypeName)
-            md.elecEmissionType.setCurrentText(ElectricityTypePredefinedName)
+        # ElectricityTypeName = QSettings().value("/YKRTool/ElectricityTypeName", "", type=str)
+        # if ElectricityTypeName != "":
+        #     ElectricityTypePredefinedName = self.ykrToolDictionaries.getPredefinedElectricityTypeName(ElectricityTypeName)
+        #     md.elecEmissionType.setCurrentText(ElectricityTypePredefinedName)
 
         md.checkBoxNokianMyllyCO2Zeroed.setChecked(True if QSettings().value("/YKRTool/NokianMyllyCO2Zeroed", "False", type=str).lower() == 'true' else False)
         md.checkBoxCalculateEmissionsPerPerson.setChecked(True if QSettings().value("/YKRTool/CalculateEmissionsPerPerson", "False", type=str).lower() == 'true' else False)
@@ -725,8 +749,8 @@ class YKRTool:
         QSettings().setValue("/YKRTool/IncludeLongDistance", 'True' if md.checkBoxIncludeLongDistance.isChecked() else 'False')
         QSettings().setValue("/YKRTool/IncludeBusinessTravel", 'True' if md.checkBoxIncludeBusinessTravel.isChecked() else 'False')
 
-        QSettings().setValue("/YKRTool/emissionsAllocationName", self.ykrToolDictionaries.getEmissionAllocationMethodShortName(md.emissionsAllocation.currentText()))
-        QSettings().setValue("/YKRTool/ElectricityTypeName", self.ykrToolDictionaries.getElectricityTypeShortName(md.elecEmissionType.currentText()))
+        # QSettings().setValue("/YKRTool/emissionsAllocationName", self.ykrToolDictionaries.getEmissionAllocationMethodShortName(md.emissionsAllocation.currentText()))
+        # QSettings().setValue("/YKRTool/ElectricityTypeName", self.ykrToolDictionaries.getElectricityTypeShortName(md.elecEmissionType.currentText()))
 
         QSettings().setValue("/YKRTool/NokianMyllyCO2Zeroed", 'True' if md.checkBoxNokianMyllyCO2Zeroed.isChecked() else 'False')
         QSettings().setValue("/YKRTool/CalculateEmissionsPerPerson", 'True' if md.checkBoxCalculateEmissionsPerPerson.isChecked() else 'False')
@@ -753,6 +777,16 @@ class YKRTool:
             pass
 
 
+    def handleAddQuickchartIoLinksOfRelativeEmissionsByZoneToggleVisualizationsDialog(self, checked):
+        if checked:
+            self.visualizationsDialog.checkBoxCalculateEmissionsPerPerson.setChecked(True)
+            self.visualizationsDialog.checkBoxCalculateEmissionsPerJob.setChecked(True)
+            self.visualizationsDialog.checkBoxCalculateEmissionsPerFloorSpaceSquares.setChecked(True)
+            self.visualizationsDialog.checkBoxVisualizeTrafficEmissions.setChecked(True)
+        else:
+            pass
+
+
     def handleVisualizeTrafficEmissionsToggle(self, checked):
         if checked:
             pass
@@ -763,6 +797,16 @@ class YKRTool:
             self.mainDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.setChecked(False)
 
 
+    def handleVisualizeTrafficEmissionsToggleVisualizationsDialog(self, checked):
+        if checked:
+            pass
+        else:
+            self.visualizationsDialog.checkBoxVisualizeSustainableUrbanStructure.setChecked(False)
+            self.visualizationsDialog.checkBoxAllowOtherUsersToUseSustainableUrbanStructureTable.setEnabled(False)
+            self.visualizationsDialog.mMapLayerComboBoxYKRCarOwnershipData.setEnabled(False)
+            self.visualizationsDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.setChecked(False)
+
+
     def handleVisualizeSustainableUrbanStructureToggle(self, checked):
         if checked:
             self.mainDialog.mMapLayerComboBoxYKRCarOwnershipData.setEnabled(True)
@@ -771,6 +815,16 @@ class YKRTool:
         else:
             self.mainDialog.mMapLayerComboBoxYKRCarOwnershipData.setEnabled(False)
             self.mainDialog.checkBoxAllowOtherUsersToUseSustainableUrbanStructureTable.setEnabled(False)
+
+
+    def handleVisualizeSustainableUrbanStructureToggleVisualizationsDialog(self, checked):
+        if checked:
+            self.visualizationsDialog.mMapLayerComboBoxYKRCarOwnershipData.setEnabled(True)
+            self.visualizationsDialog.checkBoxVisualizeTrafficEmissions.setChecked(True)
+            self.visualizationsDialog.checkBoxAllowOtherUsersToUseSustainableUrbanStructureTable.setEnabled(True)
+        else:
+            self.visualizationsDialog.mMapLayerComboBoxYKRCarOwnershipData.setEnabled(False)
+            self.visualizationsDialog.checkBoxAllowOtherUsersToUseSustainableUrbanStructureTable.setEnabled(False)
 
 
     def handleCalculateEmissionsPerPersonToggle(self, checked):
@@ -789,6 +843,12 @@ class YKRTool:
         #     md.mapLayerComboBoxYkrPop.setEnabled(False)
         #     md.checkBoxLoadYkrPopFromMapLayer.setEnabled(False)
 
+    def handleCalculateEmissionsPerPersonToggleVisualizationsDialog(self, checked):
+        if checked:
+            pass
+        else:
+            self.visualizationsDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.setChecked(False)
+
 
     def handleCalculateEmissionsPerJobToggle(self, checked):
         if checked:
@@ -805,12 +865,25 @@ class YKRTool:
         #     md.mapLayerComboBoxYkrJob.setEnabled(False)
         #     md.checkBoxLoadYkrJobFromMapLayer.setEnabled(False)
 
+    def handleCalculateEmissionsPerJobToggleVisualizationsDialog(self, checked):
+        if checked:
+            pass
+        else:
+            self.visualizationsDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.setChecked(False)
+
 
     def handleCalculateEmissionsPerFloorSpaceSquaresToggle(self, checked):
         if checked:
             pass
         else:
             self.mainDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.setChecked(False)
+
+
+    def handleCalculateEmissionsPerFloorSpaceSquaresToggleVisualizationsDialog(self, checked):
+        if checked:
+            pass
+        else:
+            self.visualizationsDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.setChecked(False)
 
 
     def handleRadioButtonUseMapLayerForInvestigatedAreaToggle(self, checked):
@@ -854,9 +927,10 @@ class YKRTool:
     def displayUserSettingsDialog(self):
         self.userSettingsDialog.show()
 
-        self.userSettingsDialog.checkBoxLoadDatabaseConnectionSettingsAutomatically.setChecked(True if QSettings().value("/YKRTool/loadDatabaseConnectionSettingsAutomatically", "True", type=str).lower() == 'true' else False)
         self.userSettingsDialog.checkBoxRememberCalculationSettingsBetweenRuns.setChecked(True if QSettings().value("/YKRTool/rememberCalculationSettingsBetweenRuns", "True", type=str).lower() == 'true' else False)
         self.userSettingsDialog.checkBoxRememberCalculationSettingsExitingQGIS.setChecked(True if QSettings().value("/YKRTool/rememberCalculationSettingsExitingQGIS", "True", type=str).lower() == 'true' else False)
+        self.userSettingsDialog.checkBoxLoadDatabaseConnectionSettingsAutomatically.setChecked(True if QSettings().value("/YKRTool/loadDatabaseConnectionSettingsAutomatically", "True", type=str).lower() == 'true' else False)
+        self.userSettingsDialog.checkBoxAddResultLayersToRoot.setChecked(True if QSettings().value("/YKRTool/addResultLayersToRoot", "True", type=str).lower() == 'true' else False)
 
         result = self.userSettingsDialog.exec_()
         if result:
@@ -864,9 +938,6 @@ class YKRTool:
 
 
     def handleUserSettingsDialogData(self):
-        self.loadDatabaseConnectionSettingsAutomatically = True if self.userSettingsDialog.checkBoxLoadDatabaseConnectionSettingsAutomatically.isChecked() else False
-        QSettings().setValue("/YKRTool/loadDatabaseConnectionSettingsAutomatically", 'True' if self.loadDatabaseConnectionSettingsAutomatically else 'False')
-
         self.rememberCalculationSettingsBetweenRuns = True if self.userSettingsDialog.checkBoxRememberCalculationSettingsBetweenRuns.isChecked() else False
         QSettings().setValue("/YKRTool/rememberCalculationSettingsBetweenRuns", 'True' if self.rememberCalculationSettingsBetweenRuns else 'False')
 
@@ -876,84 +947,50 @@ class YKRTool:
         if self.rememberCalculationSettingsExitingQGIS:
             self.saveCalculationSettings()
 
+        loadDatabaseConnectionSettingsAutomatically = True if self.userSettingsDialog.checkBoxLoadDatabaseConnectionSettingsAutomatically.isChecked() else False
+        self.databaseConnection.setLoadDatabaseConnectionSettingsAutomatically(loadDatabaseConnectionSettingsAutomatically)
 
-    def displayDatabaseSettingsDialog(self):
-        '''Sets up and displays the settings dialog'''
-        self.databaseSettingsDialog.show()
-        self.databaseSettingsDialog.configFileInput.setStorageMode(QgsFileWidget.GetFile)
-        configFilePath = QSettings().value("/YKRTool/configFilePath", "", type=str)
-        self.databaseSettingsDialog.configFileInput.setFilePath(configFilePath)
-        
-        if self.loadDatabaseConnectionSettingsAutomatically:
-            if configFilePath != "":
-                self.setConnectionParamsFromFile()
-                self.ykrZonesStats.setConnectionParams(self.connParams)
+        self.addResultLayersToRoot = True if self.userSettingsDialog.checkBoxAddResultLayersToRoot.isChecked() else False
+        QSettings().setValue("/YKRTool/addResultLayersToRoot", 'True' if self.addResultLayersToRoot else 'False')
 
-        self.databaseSettingsDialog.loadFileButton.clicked.connect(self.setConnectionParamsFromFile)
 
-        result = self.databaseSettingsDialog.exec_()
+    def displayVisualizationsDialog(self):
+        self.visualizationsDialog.show()
+
+        result = self.visualizationsDialog.exec_()
         if result:
-            self.connParams = self.readConnectionParamsFromInput()
-            self.ykrZonesStats.setConnectionParams(self.connParams)
+            self.handleVisualizationsDialogData()
 
-
-    def setConnectionParamsFromFile(self):
-        '''Reads connection parameters from file and sets them to the input fields'''
-        filePath = self.databaseSettingsDialog.configFileInput.filePath()
-        QSettings().setValue("/YKRTool/configFilePath", filePath)
-
-        try:
-            dbParams = self.parseConfigFile(filePath)
-        except Exception as e:
-            self.iface.messageBar().pushMessage(self.tr('Error in reading a file'),\
-                str(e), Qgis.Warning, duration=10)
-
-        self.setConnectionParamsFromInput(dbParams)
-
-
-    def parseConfigFile(self, filePath):
-        '''Reads configuration file and returns parameters as a dict'''
-        # Setup an empty dict with correct keys to avoid keyerrors
-        dbParams = {
-            'host': '',
-            'port': '',
-            'database': '',
-            'user': '',
-            'password': ''
-        }
-        if not os.path.exists(filePath):
-            self.iface.messageBar().pushMessage(self.tr('Error'), self.tr('File could not be read'),\
-                Qgis.Warning)
-            return dbParams
-
-        parser = ConfigParser()
-        parser.read(filePath)
-        if parser.has_section('postgresql'):
-            params = parser.items('postgresql')
-            for param in params:
-                dbParams[param[0]] = param[1]
+    def handleVisualizationsDialogData(self):
+        outputSchemaName = 'user_output'
+        
+        selectedLayers = self.iface.layerTreeView().selectedLayers()
+        if len(selectedLayers) == 0:
+            self.iface.messageBar().pushMessage(self.tr('No layers selected to visualize'), self.tr('Please, select one layer to visualize. The layer name has to end in uuid without minus characters. The layer table has to be in the user_output scheme of the ilmakalu database.'), Qgis.Error, duration=3)
+            return
+        elif len(selectedLayers) > 1:
+            self.iface.messageBar().pushMessage(self.tr('More than one layer selected to visualize'), self.tr('Please, select one layer to visualize. The layer name has to end in uuid without minus characters. The layer table has to be in the user_output scheme of the ilmakalu database.'), Qgis.Error, duration=3)
+            return
         else:
-            self.iface.messageBar().pushMessage(self.tr('Error'), self.tr('File does not contain database connection parameters'), Qgis.Warning)
+            selectedLayer = selectedLayers[0]
+            uri = selectedLayer.dataProvider().uri()
+            outputTableName = uri.table()
+            uid_in_one_part = outputTableName[-36:]
+            uid_part1 = uid_in_one_part[0:8]
+            uid_part2 = uid_in_one_part[8:11]
+            uid_part3 = uid_in_one_part[11:14]
+            uid_part4 = uid_in_one_part[14:17]
+            uid_part5 = uid_in_one_part[17:]
+            uid = uid_part1 + '-' + uid_part2 + '-' + uid_part3 + '-' + uid_part4 + '-' + uid_part5
+            # outputTableName = self.getOutputTableName()
+            #         uid = self.sessionParams['uuid']
 
-        return dbParams
-
-    def setConnectionParamsFromInput(self, params):
-        '''Sets connection parameters to input fields'''
-        self.databaseSettingsDialog.dbHost.setValue(params['host'])
-        self.databaseSettingsDialog.dbPort.setValue(params['port'])
-        self.databaseSettingsDialog.dbName.setValue(params['database'])
-        self.databaseSettingsDialog.dbUser.setValue(params['user'])
-        self.databaseSettingsDialog.dbPass.setText(params['password'])
-
-    def readConnectionParamsFromInput(self):
-        '''Reads connection parameters from user input and returns a dictionary'''
-        params = {}
-        params['host'] = self.databaseSettingsDialog.dbHost.value()
-        params['port'] = self.databaseSettingsDialog.dbPort.value()
-        params['database'] = self.databaseSettingsDialog.dbName.value()
-        params['user'] = self.databaseSettingsDialog.dbUser.value()
-        params['password'] = self.databaseSettingsDialog.dbPass.text()
-        return params
+            try:
+                self.visualizeResultAsLayers(uid, outputSchemaName, outputTableName, self.visualizationsDialog)
+            except Exception as e:
+                self.iface.messageBar().pushMessage(
+                    self.tr('Error in creating layer visualization'),
+                    str(e), Qgis.Error, duration=0)
 
 
     # def handlePopLayerToggle(self):
@@ -1075,9 +1112,9 @@ class YKRTool:
             # QgsMessageLog.logMessage("database: {}".format(uri.database()) , 'YKRTool', Qgis.Info)
             # if uri.database() == "":
                 # QgsMessageLog.logMessage("database = \"\"", 'YKRTool', Qgis.Info)
-            if uri.host() == "" or uri.host() != self.connParams['host'] or uri.database() == "" or uri.database() != self.connParams['database']:
+            if uri.host() == "" or uri.host() != self.databaseConnection.getConnParams()['host'] or uri.database() == "" or uri.database() != self.databaseConnection.getConnParams()['database']:
                 self.predefinedAreaDBTableName = 'user_input.' + '"' + self.investigatedAreaMapLayer.name()[:YKRTool.MAX_TABLE_NAME_LENGTH] + '"'
-                self.ykrToolUploadLayer.copySourceLayerFeaturesToTargetTable(self.connParams, self.investigatedAreaMapLayer, self.predefinedAreaDBTableName, md.checkBoxAllowOtherUsersToUseUploadedMapLayer.isChecked(), md.checkBoxUploadOnlySelectedFeatures.isChecked())
+                self.ykrToolUploadLayer.copySourceLayerFeaturesToTargetTable(self.databaseConnection.getConnParams(), self.investigatedAreaMapLayer, self.predefinedAreaDBTableName, md.checkBoxAllowOtherUsersToUseUploadedMapLayer.isChecked(), md.checkBoxUploadOnlySelectedFeatures.isChecked())
             else:
                 self.investigatedAreaMapLayer = None
                 QgsMessageLog.logMessage("schema: {}".format(uri.schema()) , 'YKRTool', Qgis.Info)
@@ -1087,7 +1124,7 @@ class YKRTool:
             self.investigatedAreaMapLayer = None
             self.predefinedAreaDBTableName = self.ykrToolDictionaries.getPredefinedAreaDatabaseTableName(md.comboBoxPredefinedArea.currentText())
 
-        self.municipalitiesArrayString = self.createMunicipalitiesArrayString()
+        self.municipalitiesArrayString = self.ykrToolDictionaries.createMunicipalitiesArrayString(self.mainDialog.checkBoxMunicipalitiesKangasala.isChecked(), self.mainDialog.checkBoxMunicipalitiesLempaala.isChecked(),  self.mainDialog.checkBoxMunicipalitiesNokia.isChecked(), self.mainDialog.checkBoxMunicipalitiesOrivesi.isChecked(), self.mainDialog.checkBoxMunicipalitiesPirkkala.isChecked(), self.mainDialog.checkBoxMunicipalitiesTampere.isChecked(), self.mainDialog.checkBoxMunicipalitiesVesilahti.isChecked(), self.mainDialog.checkBoxMunicipalitiesYlojarvi.isChecked())
 
         # self.onlySelectedFeats = md.checkBoxUploadOnlySelectedFeatures.isChecked()
         self.pitkoScenario = self.ykrToolDictionaries.getPITKOScenarioShortName(md.pitkoScenario.currentText())
@@ -1098,8 +1135,8 @@ class YKRTool:
         # 'includeLongDistance': 'true' if self.includeLongDistance else 'false',
         # 'includeBusinessTravel': 'true' if self.includeBusinessTravel else 'false',
 
-        self.emissionsAllocation = self.ykrToolDictionaries.getEmissionAllocationMethodShortName(md.emissionsAllocation.currentText())
-        self.elecEmissionType = self.ykrToolDictionaries.getElectricityTypeShortName(md.elecEmissionType.currentText())
+        # self.emissionsAllocation = self.ykrToolDictionaries.getEmissionAllocationMethodShortName(md.emissionsAllocation.currentText())
+        # self.elecEmissionType = self.ykrToolDictionaries.getElectricityTypeShortName(md.elecEmissionType.currentText())
 
         if not md.checkBoxCalculateFuture.isChecked():
             self.calculateFuture = False
@@ -1125,8 +1162,8 @@ class YKRTool:
             self.futureZoningAreasTableName = self.ykrToolDictionaries.getPredefinedFutureZoningAreasDatabaseTableName(md.comboBoxPredefinedFutureAreas.currentText())
             schemaName, tableName = self.futureZoningAreasTableName.split('.')
             uri = QgsDataSourceUri()
-            uri.setConnection(self.connParams['host'], self.connParams['port'],\
-                self.connParams['database'], self.connParams['user'], self.connParams['password'])
+            uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+                self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
             uri.setDataSource(schemaName, tableName, 'geom')
             self.futureAreasLayer = QgsVectorLayer(uri.uri(False), "aluevaraus_tulevaisuus", 'postgres')
             # QgsMessageLog.logMessage("futureAreasLayer: " +  str(self.futureAreasLayer), 'YKRTool', Qgis.Info)
@@ -1151,9 +1188,9 @@ class YKRTool:
                 # QgsMessageLog.logMessage("database: {}".format(uri.database()) , 'YKRTool', Qgis.Info)
                 # if uri.database() == "":
                 # QgsMessageLog.logMessage("database = \"\"", 'YKRTool', Qgis.Info)
-                if uri.host() == "" or uri.host() != self.connParams['host'] or uri.database() == "" or uri.database() != self.connParams['database']:
+                if uri.host() == "" or uri.host() != self.databaseConnection.getConnParams()['host'] or uri.database() == "" or uri.database() != self.databaseConnection.getConnParams()['database']:
                     self.futureNetworkLayerDBTableName = 'user_input.' + '"' + self.futureNetworkLayer.name()[:YKRTool.MAX_TABLE_NAME_LENGTH] + '"'
-                    self.ykrToolUploadLayer.copyFutureNetworkSourceLayerFeaturesToTargetTable(self.connParams, self.futureNetworkLayer, self.futureNetworkLayerDBTableName)
+                    self.ykrToolUploadLayer.copyFutureNetworkSourceLayerFeaturesToTargetTable(self.databaseConnection.getConnParams(), self.futureNetworkLayer, self.futureNetworkLayerDBTableName)
                 else:
                     self.futureNetworkLayer = None
                     QgsMessageLog.logMessage("schema: {}".format(uri.schema()) , 'YKRTool', Qgis.Info)
@@ -1164,8 +1201,8 @@ class YKRTool:
             self.futureNetworkLayerDBTableName = self.ykrToolDictionaries.getPredefinedUrbanCenterLayersDatabaseTableName(md.comboBoxPredefinedFutureNetwork.currentText())
             schemaName, tableName = self.futureNetworkLayerDBTableName.split('.')
             uri = QgsDataSourceUri()
-            uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+            uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
             uri.setDataSource(schemaName, tableName, 'geom')
             self.futureNetworkLayer = QgsVectorLayer(uri.uri(False), "keskusverkko_tulevaisuus", 'postgres')
 
@@ -1188,9 +1225,9 @@ class YKRTool:
                 # QgsMessageLog.logMessage("database: {}".format(uri.database()) , 'YKRTool', Qgis.Info)
                 # if uri.database() == "":
                 # QgsMessageLog.logMessage("database = \"\"", 'YKRTool', Qgis.Info)
-                if uri.host() == "" or uri.host() != self.connParams['host'] or uri.database() == "" or uri.database() != self.connParams['database']:
+                if uri.host() == "" or uri.host() != self.databaseConnection.getConnParams()['host'] or uri.database() == "" or uri.database() != self.databaseConnection.getConnParams()['database']:
                     self.futureStopsLayerDBTableName = 'user_input.' + '"' + self.futureStopsLayer.name()[:YKRTool.MAX_TABLE_NAME_LENGTH] + '"'
-                    self.ykrToolUploadLayer.copyFutureStopsSourceLayerFeaturesToTargetTable(self.connParams, self.futureStopsLayer, self.futureStopsLayerDBTableName)
+                    self.ykrToolUploadLayer.copyFutureStopsSourceLayerFeaturesToTargetTable(self.databaseConnection.getConnParams(), self.futureStopsLayer, self.futureStopsLayerDBTableName)
                 else:
                     self.futureStopsLayer = None
                     QgsMessageLog.logMessage("schema: {}".format(uri.schema()) , 'YKRTool', Qgis.Info)
@@ -1200,8 +1237,8 @@ class YKRTool:
             self.futureStopsLayerDBTableName = self.ykrToolDictionaries.getPredefinedFuturePublicTransportStopsDatabaseTableName(md.comboBoxPredefinedFutureStops.currentText())
             schemaName, tableName = self.futureStopsLayerDBTableName.split('.')
             uri = QgsDataSourceUri()
-            uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+            uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
             uri.setDataSource(schemaName, tableName, 'geom')
             self.futureStopsLayer = QgsVectorLayer(uri.uri(False), "pysakkiverkko_tulevaisuus", 'postgres')
 
@@ -1240,11 +1277,11 @@ class YKRTool:
     #         'A_SRS': QgsCoordinateReferenceSystem('EPSG:3067'),
     #         'T_SRS': None,
     #         'S_SRS': None,
-    #         'HOST': self.connParams['host'],
-    #         'PORT': self.connParams['port'],
-    #         'USER': self.connParams['user'],
-    #         'DBNAME': self.connParams['database'],
-    #         'PASSWORD': self.connParams['password'],
+    #         'HOST': self.databaseConnection.getConnParams()['host'],
+    #         'PORT': self.databaseConnection.getConnParams()['port'],
+    #         'USER': self.databaseConnection.getConnParams()['user'],
+    #         'DBNAME': self.databaseConnection.getConnParams()['database'],
+    #         'PASSWORD': self.databaseConnection.getConnParams()['password'],
     #         'SCHEMA': 'user_input',
     #         'PK': 'fid',
     #         'PRIMARY_KEY': None,
@@ -1288,11 +1325,11 @@ class YKRTool:
             'A_SRS': QgsCoordinateReferenceSystem('EPSG:3067'),
             'T_SRS': None,
             'S_SRS': None,
-            'HOST': self.connParams['host'],
-            'PORT': self.connParams['port'],
-            'USER': self.connParams['user'],
-            'DBNAME': self.connParams['database'],
-            'PASSWORD': self.connParams['password'],
+            'HOST': self.databaseConnection.getConnParams()['host'],
+            'PORT': self.databaseConnection.getConnParams()['port'],
+            'USER': self.databaseConnection.getConnParams()['user'],
+            'DBNAME': self.databaseConnection.getConnParams()['database'],
+            'PASSWORD': self.databaseConnection.getConnParams()['password'],
             'SCHEMA': 'user_input',
             'PK': 'fid',
             'PRIMARY_KEY': None,
@@ -1343,11 +1380,11 @@ class YKRTool:
         except Exception as e:
             self.iface.messageBar().pushMessage(self.tr('Error in storing session data to the database: '),\
                 str(e), Qgis.Warning, duration=0)
-            self.conn.rollback()
+            self.databaseConnection.rollback()
 
         try:
             queries = self.getCalculationQueries()
-            queryTask = QueryTask(self.connParams, queries)
+            queryTask = QueryTask(self.databaseConnection.getConnParams(), queries)
             queryTask.taskCompleted.connect(self.postCalculation)
             queryTask.taskTerminated.connect(self.postError)
             QgsApplication.taskManager().addTask(queryTask)
@@ -1365,8 +1402,8 @@ class YKRTool:
         # outputTableName = 'z_'
         outputTableName = 'n_'
 
-        if self.connParams != None and self.connParams['user'] != None and self.connParams['user'] != '':
-            outputTableName += self.connParams['user'][:13] + '_'
+        if self.databaseConnection.getConnParams() != None and self.databaseConnection.getConnParams()['user'] != None and self.databaseConnection.getConnParams()['user'] != '':
+            outputTableName += self.databaseConnection.getConnParams()['user'][:13] + '_'
         else:
             usr_getpass = getpass.getuser()
             if usr_getpass != None and usr_getpass != '':
@@ -1387,7 +1424,15 @@ class YKRTool:
         #
 
         if self.NameOfTheCO2EstimationRun != None and self.NameOfTheCO2EstimationRun != '':
+            
+            '''
+            Se poistaa merkkijonosta kaikki merkit, jotka eivät ole kirjaimia, numeroita tai alaviivoja, eikä korvaa niitä millään.
+            \W tarkoittaa mitä tahansa merkkiä, joka ei ole "sanamerkki". Python 3:ssa sanamerkkejä ovat Unicode-kirjaimet (myös ä, ö ja å), numerot ja alaviiva _.
+            + yhdistää peräkkäiset tällaiset merkit yhdeksi osumaksi. Koska korvaava merkkijono on tyhjä, lopputulos on sama kuin ilman +:aa. Se vain tehostaa käsittelyä hieman.
+            '' tarkoittaa, että osumat poistetaan.
+            '''
             table_name = re.sub(r'\W+', '', self.NameOfTheCO2EstimationRun)
+            
 
             # Replace spaces with underscores
             table_name = table_name.replace(' ', '_')
@@ -1421,8 +1466,8 @@ class YKRTool:
             # 'buildingTable': (self.tableNames[self.ykrBuildingsLayer]).lower(),
             # 'calcYear': 2023, #self.sessionParams['baseYear'],
             'pitkoScenario': self.pitkoScenario,
-            'emissionsAllocation': self.emissionsAllocation,
-            'elecEmissionType': self.elecEmissionType,
+            # 'emissionsAllocation': self.emissionsAllocation,
+            # 'elecEmissionType': self.elecEmissionType,
             'baseYear': self.sessionParams['baseYear'],
             # 'targetYear': 2023, #self.sessionParams['baseYear'],
             'outputTableName': outputTableName,
@@ -1436,7 +1481,7 @@ class YKRTool:
             # }
             # vals.update(presentYearVals)
             
-            query = '''CREATE TABLE user_output."{outputTableName}" AS SELECT * FROM CO2_CalculateEmissionsLoop({municipalities}, '{aoi}', '{pitkoScenario}', '{emissionsAllocation}', '{elecEmissionType}', '{baseYear}', '{baseYear}', NULL, NULL, NULL, {includeLongDistance}, {includeBusinessTravel});'''.format(**vals)
+            query = '''CREATE TABLE user_output."{outputTableName}" AS SELECT * FROM CO2_CalculateEmissionsLoop({municipalities}, '{aoi}', '{pitkoScenario}', '{baseYear}', '{baseYear}', NULL, NULL, NULL, {includeLongDistance}, {includeBusinessTravel});'''.format(**vals)
 
             # query = '''CREATE TABLE user_output."output_{0}" AS SELECT * FROM CO2_CalculateEmissions(array{1}, '{2}', {3}, {4}, array{5}, '{6}', '{7}', '{8}', {9}, {10});'''.format(self.sessionParams['uuid'], [837], self.predefinedAreaDBTableName, 'false' ,'true', [2023, 2023, 2023], self.pitkoScenario, self.emissionsAllocation, self.elecEmissionType, 2023, 2023)
 
@@ -1472,7 +1517,7 @@ class YKRTool:
         vals.update(futureVals)
         
         query = """CREATE TABLE user_output."{outputTableName}" AS
-        SELECT * FROM CO2_CalculateEmissionsLoop({municipalities}, '{aoi}', '{pitkoScenario}', '{emissionsAllocation}', '{elecEmissionType}', '{baseYear}', '{targetYear}', '{fAreas}'""".format(**vals)
+        SELECT * FROM CO2_CalculateEmissionsLoop({municipalities}, '{aoi}', '{pitkoScenario}', '{baseYear}', '{targetYear}', '{fAreas}'""".format(**vals)
         # query = """CREATE TABLE user_output."output_dev_{uuid}" AS
         # SELECT * FROM CO2_CalculateEmissions({municipalities}, '{aoi}', {includeLongDistance}, {includeBusinessTravel}, {calculationYears}, '{pitkoScenario}', '{emissionsAllocation}', '{elecEmissionType}', '{baseYear}', '{targetYear}', '{fAreas}'""".format(**vals)
 
@@ -1493,32 +1538,6 @@ class YKRTool:
         QgsMessageLog.logMessage(query, 'YKRTool', Qgis.Info)
         return query
 
-
-
-    def createMunicipalitiesArrayString(self):
-        municipalitiesArrayString = '' #'array[837]',
-
-        if self.mainDialog.checkBoxMunicipalitiesKangasala.isChecked():
-            municipalitiesArrayString += self.ykrToolDictionaries.getMunicipalityCode('Kangasala') + ','
-        if self.mainDialog.checkBoxMunicipalitiesLempaala.isChecked():
-            municipalitiesArrayString += self.ykrToolDictionaries.getMunicipalityCode('Lempaala') + ','
-        if self.mainDialog.checkBoxMunicipalitiesNokia.isChecked():
-            municipalitiesArrayString += self.ykrToolDictionaries.getMunicipalityCode('Nokia') + ','
-        if self.mainDialog.checkBoxMunicipalitiesOrivesi.isChecked():
-            municipalitiesArrayString += self.ykrToolDictionaries.getMunicipalityCode('Orivesi') + ','
-        if self.mainDialog.checkBoxMunicipalitiesPirkkala.isChecked():
-            municipalitiesArrayString += self.ykrToolDictionaries.getMunicipalityCode('Pirkkala') + ','
-        if self.mainDialog.checkBoxMunicipalitiesTampere.isChecked():
-            municipalitiesArrayString += self.ykrToolDictionaries.getMunicipalityCode('Tampere') + ','
-        if self.mainDialog.checkBoxMunicipalitiesVesilahti.isChecked():
-            municipalitiesArrayString += self.ykrToolDictionaries.getMunicipalityCode('Vesilahti') + ','
-        if self.mainDialog.checkBoxMunicipalitiesYlojarvi.isChecked():
-            municipalitiesArrayString += self.ykrToolDictionaries.getMunicipalityCode('Ylojarvi') + ','
-
-        if municipalitiesArrayString == '':
-            municipalitiesArrayString = '211,418,536,562,604,837,922,980,'
-
-        return 'array[' + municipalitiesArrayString[:-1] + ']'
     
 
 
@@ -1528,13 +1547,14 @@ class YKRTool:
         try:
             now = datetime.datetime.now()
             endtime = now.strftime("%Y%m%d_%H%M%S")
-            self.cur.execute('UPDATE user_output.sessions_v2 SET endtime = %s WHERE sid = %s', (endtime, self.sessionParams['uuid'],))
-            self.conn.commit()
+            cursor = self.databaseConnection.cursor()
+            cursor.execute('UPDATE user_output.sessions_v2 SET endtime = %s WHERE sid = %s', (endtime, self.sessionParams['uuid'],))
+            self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in adding endtime to sessions_v2 table ') + '{}'.format(self.sessionParams['uuid']),
                 str(e), Qgis.Warning, duration=0)
-            self.conn.rollback()
+            self.databaseConnection.rollback()
 
         self.iface.messageBar().pushMessage(self.tr('Ready'), self.tr('Emission calculation ') +\
                 str(self.getOutputTableName()) + self.tr(' is ready'), Qgis.Success, duration=0)
@@ -1571,15 +1591,19 @@ class YKRTool:
             'starttime': self.sessionParams['startTime'],
             'baseyear': self.sessionParams['baseYear'],
             'targetyear': self.targetYear if self.calculateFuture else None,
-            'calculationScenario': self.pitkoScenario,
-            'metodi': self.emissionsAllocation,
-            'paastolaji': self.elecEmissionType
+            'calculationScenario': self.pitkoScenario
+            # 'metodi': self.emissionsAllocation,
+            # 'paastolaji': self.elecEmissionType
         }
 
-        self.cur.execute('''INSERT INTO user_output.sessions_v2(session_name, results_table_name, aoi, municipalities, kt_table_name, kv_table_name, joli_table_name, sid, usr, starttime, baseyear, targetyear, calculationScenario, metodi, paastolaji) VALUES (%s, %s, %s, %s, %s, %s, %s,
-        %s, %s, %s, %s, %s, %s, %s, %s)''', (self.latestSessionInfo['session_name'], self.latestSessionInfo['results_table_name'], self.latestSessionInfo['aoi'], self.latestSessionInfo['municipalities'], self.latestSessionInfo['kt_table_name'], self.latestSessionInfo['kv_table_name'], self.latestSessionInfo['joli_table_name'], self.latestSessionInfo['sid'], self.latestSessionInfo['usr'], self.latestSessionInfo['starttime'], self.latestSessionInfo['baseyear'], self.latestSessionInfo['targetyear'],\
-            self.latestSessionInfo['calculationScenario'], self.latestSessionInfo['metodi'], self.latestSessionInfo['paastolaji'], ))
-        self.conn.commit()
+        # query = "INSERT INTO user_output.sessions_v2(session_name, results_table_name, aoi, municipalities, kt_table_name, kv_table_name, joli_table_name, sid, usr, starttime, baseyear, targetyear, calculationScenario) VALUES ('{}', '{}','{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}')".format(self.latestSessionInfo['session_name'], self.latestSessionInfo['results_table_name'], self.latestSessionInfo['aoi'], self.latestSessionInfo['municipalities'], self.latestSessionInfo['kt_table_name'], self.latestSessionInfo['kv_table_name'], self.latestSessionInfo['joli_table_name'], self.latestSessionInfo['sid'], self.latestSessionInfo['usr'], self.latestSessionInfo['starttime'], self.latestSessionInfo['baseyear'], self.latestSessionInfo['targetyear'],\
+        #     self.latestSessionInfo['calculationScenario'])
+        # self.databaseConnection.execute(query)
+        cursor = self.databaseConnection.cursor()
+        cursor.execute('''INSERT INTO user_output.sessions_v2(session_name, results_table_name, aoi, municipalities, kt_table_name, kv_table_name, joli_table_name, sid, usr, starttime, baseyear, targetyear, calculationScenario) VALUES (%s, %s, %s, %s, %s, %s, %s,
+        %s, %s, %s, %s, %s, %s)''', (self.latestSessionInfo['session_name'], self.latestSessionInfo['results_table_name'], self.latestSessionInfo['aoi'], self.latestSessionInfo['municipalities'], self.latestSessionInfo['kt_table_name'], self.latestSessionInfo['kv_table_name'], self.latestSessionInfo['joli_table_name'], self.latestSessionInfo['sid'], self.latestSessionInfo['usr'], self.latestSessionInfo['starttime'], self.latestSessionInfo['baseyear'], self.latestSessionInfo['targetyear'],\
+            self.latestSessionInfo['calculationScenario'], ))
+        self.databaseConnection.commit()
 
 
     def addResultAsLayers(self):
@@ -1589,6 +1613,11 @@ class YKRTool:
 
         if self.mainDialog.checkBoxNokianMyllyCO2Zeroed.isChecked():
             self.zeroCO2inNokianMyllySquare(outputSchemaName, outputTableName)
+
+        self.visualizeResultAsLayers(uid, outputSchemaName, outputTableName, self.mainDialog)
+
+
+    def visualizeResultAsLayers(self, uid, outputSchemaName, outputTableName, visualizationsDialog):
 
         # if self.calculateFuture:
         #     self.updateYearToResultTable(outputSchemaName, outputTableName)
@@ -1603,7 +1632,7 @@ class YKRTool:
         #rootGroup = root.insertGroup(0, groupName)
 
         rootGroup = self.iface.layerTreeView().currentGroupNode()
-        if rootGroup != None:
+        if self.addResultLayersToRoot == False and rootGroup != None:
             rootGroup = rootGroup.addGroup(groupName) # ret QgsLayerTreeGroup 
         else:
             root = QgsProject.instance().layerTreeRoot()
@@ -1613,14 +1642,14 @@ class YKRTool:
         # order.insert( 0, order.pop( order.index( vlayer.id() ) ) ) # vlayer to the top
         # bridge.setCustomLayerOrder( order )
 
-        self.visualizeTrafficEmissions(rootGroup, uid, outputSchemaName, outputTableName)
-        self.visualizeThermoEmissions(rootGroup, uid, outputSchemaName, outputTableName)
-        self.visualizeElectricityEmissions(rootGroup, uid, outputSchemaName, outputTableName)
-        self.createUrbanDevelopmentVisualizations(rootGroup, uid, outputSchemaName, outputTableName)
+        self.visualizeTrafficEmissions(rootGroup, uid, outputSchemaName, outputTableName, visualizationsDialog)
+        self.visualizeThermoEmissions(rootGroup, uid, outputSchemaName, outputTableName, visualizationsDialog)
+        self.visualizeElectricityEmissions(rootGroup, uid, outputSchemaName, outputTableName, visualizationsDialog)
+        self.createUrbanDevelopmentVisualizations(rootGroup, uid, outputSchemaName, outputTableName, visualizationsDialog)
 
         layerNames = []
         layerNames.append((self.tr('CO2 sources grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/CO2_sources.qml')))
-        layerNames.extend(self.calculateRelativeGeneralEmissions(uid, outputSchemaName, outputTableName))
+        layerNames.extend(self.calculateRelativeGeneralEmissions(uid, outputSchemaName, outputTableName, visualizationsDialog))
         layerNames.append((self.tr('CO2 total grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/CO2_t_grid.qml')))
         layerNames.append((self.tr('YKR Zones (UZ and urban-countryside)') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/zones.qml')))
         # Visualize population grid, employees grid and floor space grid
@@ -1628,14 +1657,14 @@ class YKRTool:
         layerNames.append((self.tr('Employee count') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/employees.qml')))
         layerNames.append((self.tr('Floor space (m2)') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/floorspace.qml')))
 
-        if self.mainDialog.checkBoxCreateYKRZoneSummaryStats.isChecked():
+        if visualizationsDialog.checkBoxCreateYKRZoneSummaryStats.isChecked():
             self.ykrZonesStats.calculateYKRZoneEmissions(uid, outputSchemaName, outputTableName)
 
-        self.createQuickchartIoLinks(uid, outputSchemaName, outputTableName)
+        self.createQuickchartIoLinks(uid, outputSchemaName, outputTableName, visualizationsDialog)
 
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
 
@@ -1657,23 +1686,22 @@ class YKRTool:
             #layer.dataProvider().reloadData()
 
 
-    def createQuickchartIoLinks(self, uid, outputSchemaName, outputTableName, retriesLeft=3):
+    def createQuickchartIoLinks(self, uid, outputSchemaName, outputTableName, visualizationsDialog, retriesLeft=3):
         queries = []
     
-        if self.mainDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.isChecked():
+        if visualizationsDialog.checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone.isChecked():
             queries.extend(self.createQuickchartIoEmissionsPerFloorSpaceByZone(uid, outputSchemaName, outputTableName))
             queries.extend(self.createQuickchartIoEmissionsPerPopJobByZone(uid, outputSchemaName, outputTableName))
             queries.extend(self.createQuickchartIoPersonalEmissionsPerPopJobByZone(uid, outputSchemaName, outputTableName))
 
-        if self.mainDialog.checkBoxAddQuickchartIoLinksOfZoneSquaresAndPopJobPercentagesOfTotalByZone.isChecked():
+        if visualizationsDialog.checkBoxAddQuickchartIoLinksOfZoneSquaresAndPopJobPercentagesOfTotalByZone.isChecked():
             queries.extend(self.createQuickchartIoZoneSquaresPercentagesOfTotalByZone(uid, outputSchemaName, outputTableName))
             queries.extend(self.createQuickchartIoPopJobPercentagesOfTotalByZone(uid, outputSchemaName, outputTableName))
 
         if len(queries) > 0:
-            conn = None
 
             try:
-                conn = createDbConnection(self.connParams)
+                self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
             except Exception as e:
                 if retriesLeft > 0:
                     return self.createQuickchartIoLinks(uid, outputSchemaName, outputTableName, retriesLeft - 1)
@@ -1684,20 +1712,20 @@ class YKRTool:
                     return False
 
             try:
-                cur = conn.cursor()
+                cur = self.databaseConnection.cursor()
                 for query in queries:
                     cur.execute(query)
-                    conn.commit()
+                    self.databaseConnection.commit()
             except Exception as e:
                 self.iface.messageBar().pushMessage(
                     self.tr('Error in modifying the results table ') + "{}".format(query),
                     str(e), Qgis.Warning, duration=0)
-                conn.rollback()
-                conn.close()
+                self.databaseConnection.rollback()
+                self.databaseConnection.close()
 
                 return False
 
-            conn.commit()
+            self.databaseConnection.commit()
 
             return True
 
@@ -1730,8 +1758,8 @@ class YKRTool:
         good_zones = [1, 2, 3, 10, 837101]
 
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
         targetLayer = QgsVectorLayer(uri.uri(False), "emissions target layer", 'postgres')
@@ -1912,7 +1940,6 @@ class YKRTool:
 
 
     def createQuickchartIoPopJobPercentagesOfTotalByZone(self, uid, outputSchemaName, outputTableName):
-        md = self.mainDialog
         
         queries = []
         query = "ALTER TABLE " + outputSchemaName + ".\"" + outputTableName + "\" ADD COLUMN chart_as_ja_tp_pros_osuus_ruuduista_by_zone VARCHAR"
@@ -1975,8 +2002,8 @@ class YKRTool:
         good_zones = [1, 2, 3, 10, 837101]
 
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
         targetLayer = QgsVectorLayer(uri.uri(False), "emissions target layer", 'postgres')
@@ -2202,8 +2229,8 @@ class YKRTool:
         sum_all_squares_sum_yhteensa_tco2_per_kem_zone_87 = 0
 
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
         targetLayer = QgsVectorLayer(uri.uri(False), "emissions target layer", 'postgres')
@@ -2328,7 +2355,6 @@ class YKRTool:
 
 
     def createQuickchartIoEmissionsPerPopJobByZone(self, uid, outputSchemaName, outputTableName):
-        md = self.mainDialog
 
         queries = []
         query = "ALTER TABLE " + outputSchemaName + ".\"" + outputTableName + "\" ADD COLUMN chart_paastot_yhteensa_tco2_per_pop_job_by_zone VARCHAR"
@@ -2382,8 +2408,8 @@ class YKRTool:
         sum_all_squares_sum_yhteensa_tco2_per_pop_job_zone_87 = 0
 
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
         targetLayer = QgsVectorLayer(uri.uri(False), "emissions target layer", 'postgres')
@@ -2522,7 +2548,6 @@ class YKRTool:
 
 
     def createQuickchartIoPersonalEmissionsPerPopJobByZone(self, uid, outputSchemaName, outputTableName):
-        md = self.mainDialog
 
         queries = []
         query = "ALTER TABLE " + outputSchemaName + ".\"" + outputTableName + "\" ADD COLUMN chart_hlo_liikenne_tco2_per_pop_job_by_zone VARCHAR"
@@ -2576,8 +2601,8 @@ class YKRTool:
         sum_all_squares_liikenne_hlo_tco2_per_pop_job_zone_87 = 0
 
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
         targetLayer = QgsVectorLayer(uri.uri(False), "emissions target layer", 'postgres')
@@ -2735,10 +2760,9 @@ class YKRTool:
     #         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
     #         queries.append(query)
 
-    #     conn = None
 
     #     try:
-    #         conn = createDbConnection(self.connParams)
+    #         self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
     #     except Exception as e:
     #         if retriesLeft > 0:
     #             return self.addPopulationToResultsTableIfNeeded(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -2785,10 +2809,9 @@ class YKRTool:
     #         # calculate change in workplaces for each square and update tp_yht accordingly
     #         queries.extend(self.createCalculateFutureJobsQueries(uid, outputSchemaName, outputTableName))
         
-    #     conn = None
 
     #     try:
-    #         conn = createDbConnection(self.connParams)
+    #         self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
     #     except Exception as e:
     #         if retriesLeft > 0:
     #             return self.addJobsToResultsTable(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -2817,25 +2840,25 @@ class YKRTool:
     #     return True
 
 
-    def createUrbanDevelopmentVisualizations(self, rootGroup, uid, outputSchemaName, outputTableName):
+    def createUrbanDevelopmentVisualizations(self, rootGroup, uid, outputSchemaName, outputTableName, visualizationsDialog):
         layerNames = []
         
         groupName = self.tr("urban devlopment")
         group = rootGroup.addGroup(groupName)
 
-        if self.mainDialog.checkBoxVisualizePopJobMix.isChecked():
+        if visualizationsDialog.checkBoxVisualizePopJobMix.isChecked():
             success = self.calculatePopJobMix(outputSchemaName, outputTableName)
             if success:
                 layerNames.append((self.tr('pop employ mix grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/urban_development/pop_job_mix_grid.qml')))
 
-        if self.mainDialog.checkBoxVisualizeGoodZonesForPopJobDensityAndSustainableTransport.isChecked():
+        if visualizationsDialog.checkBoxVisualizeGoodZonesForPopJobDensityAndSustainableTransport.isChecked():
             layerNames.append((self.tr('good UZ zones for population, jobs and sustainable transport grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/urban_development/good_uz_zones_grid.qml')))
         
-        if self.mainDialog.checkBoxVisualizeFloorSpaceRatio.isChecked():
+        if visualizationsDialog.checkBoxVisualizeFloorSpaceRatio.isChecked():
             layerNames.append((self.tr('Buildings floor space / YKR square area >= 0.2') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/urban_development/floor_space_ratio.qml')))
 
-        if self.mainDialog.checkBoxVisualizeSustainableUrbanStructure.isChecked():
-            success = self.caclulateSustainableUrbanStructure(group, uid, outputSchemaName, outputTableName)
+        if visualizationsDialog.checkBoxVisualizeSustainableUrbanStructure.isChecked():
+            success = self.caclulateSustainableUrbanStructure(group, uid, outputSchemaName, outputTableName, visualizationsDialog)
             # if success: # sustainable_urban_structure.qml
             #     layerNames.append((self.tr('Sustainable Urban Structure, Count of True Value Indicators') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/urban_development/sustainable_urban_structure.qml')))
             #     layerNames.append((self.tr('Sustainable Urban Structure, Relatively Low Personal Traffic Emissions') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/urban_development/sust_urb_struct_relat_low_pers_traffic_emissions.qml')))
@@ -2846,8 +2869,8 @@ class YKRTool:
             #     layerNames.append((self.tr('Sustainable Urban Structure, Sufficient Density of Population and Jobs for Public Transport') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/urban_development/sust_urb_struct_sufficient_pop_job_density_pub_transport.qml')))
 
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
         for name in layerNames:
@@ -2861,7 +2884,7 @@ class YKRTool:
             group.addLayer(layer)
 
 
-    def createSustainableUrbanStructureResultLayer(self, uid, outputSchemaName, outputTableName, retriesLeft=3):
+    def createSustainableUrbanStructureResultLayer(self, uid, outputSchemaName, outputTableName, visualizationsDialog, retriesLeft=3):
         queries = []
         # if self.mainDialog.checkBoxStoreSustainableUrbanStructureDataToDatabase.isChecked():
         tableName = "output_sustainable_urban_structure_{}".format(uid)
@@ -2892,13 +2915,12 @@ class YKRTool:
 
         queries.append(query)
 
-        if self.mainDialog.checkBoxAllowOtherUsersToUseSustainableUrbanStructureTable.isChecked():
+        if visualizationsDialog.checkBoxAllowOtherUsersToUseSustainableUrbanStructureTable.isChecked():
             query = "GRANT SELECT ON \"{}\".\"{}\" TO public".format(outputSchemaName.replace('"', ''), tableName)
 
-        conn = None
 
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 self.createSustainableUrbanStructureResultLayer(uid, outputSchemaName, outputTableName, retriesLeft - 1)
@@ -2908,21 +2930,21 @@ class YKRTool:
                     str(e), Qgis.Warning, duration=0)
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
 
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         
         uri.setDataSource(outputSchemaName.replace('"', ''), tableName, 'geom')
         layer = QgsVectorLayer(uri.uri(False), tableName, 'postgres')
@@ -2957,14 +2979,13 @@ class YKRTool:
         return (layer, provider)
 
 
-    def caclulateSustainableUrbanStructure(self, group, uid, outputSchemaName, outputTableName):
+    def caclulateSustainableUrbanStructure(self, group, uid, outputSchemaName, outputTableName, visualizationsDialog):
         # 1. laske autonomistustiedot QGIS:ssä olevan karttatason avulla pythonin muuttujiin
         # 2. Lisää laskennan tulostasoon kentät toteutuu vs. ei-toteudu kullekin ehtokentälle ja päivitä
         # 3. tee erilliset tasot ja visualisoinnit kullekin muuttujalle ja myös yhteinen taso ja visualisointi
 
-        md = self.mainDialog
 
-        carOwnershipMapLayer = md.mMapLayerComboBoxYKRCarOwnershipData.currentLayer()
+        carOwnershipMapLayer = visualizationsDialog.mMapLayerComboBoxYKRCarOwnershipData.currentLayer()
         if carOwnershipMapLayer == None:
             raise Exception(self.tr("YRK Car Ownership Data layer has not been selected"))
         elif not carOwnershipMapLayer.isValid():
@@ -2985,7 +3006,7 @@ class YKRTool:
 
         queries = []
 
-        (tempLayer, tempProvider) = self.createSustainableUrbanStructureResultLayer(uid, outputSchemaName, outputTableName)
+        (tempLayer, tempProvider) = self.createSustainableUrbanStructureResultLayer(uid, outputSchemaName, outputTableName, visualizationsDialog)
         tempLayer.startEditing()
 
         features = []
@@ -3014,8 +3035,8 @@ class YKRTool:
 
         # Get result layer (to calculate only for xyind sqaures on the investigation area)
         uri = QgsDataSourceUri()
-        uri.setConnection(self.connParams['host'], self.connParams['port'],\
-            self.connParams['database'], self.connParams['user'], self.connParams['password'])
+        uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+            self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
         uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
         targetLayer = QgsVectorLayer(uri.uri(False), "emissions target layer", 'postgres')
@@ -3215,10 +3236,9 @@ class YKRTool:
 
         return True
 
-        # conn = None
 
         # try:
-        #     conn = createDbConnection(self.connParams)
+        #     self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         # except Exception as e:
         #     if retriesLeft > 0:
         #         return self.calculateElectricityEmissionsPerPerson(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3245,10 +3265,10 @@ class YKRTool:
         # return True
 
 
-    def visualizeElectricityEmissions(self, rootGroup, uid, outputSchemaName, outputTableName):
+    def visualizeElectricityEmissions(self, rootGroup, uid, outputSchemaName, outputTableName, visualizationsDialog):
         layerNames = []
     
-        if self.mainDialog.checkBoxVisualizeElectricityConsumptionEmissions.isChecked():
+        if visualizationsDialog.checkBoxVisualizeElectricityConsumptionEmissions.isChecked():
             layerNames.append((self.tr('CO2 electricity sources grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/electricity/CO2_electricity_sources_grid.qml')))
             layerNames.append((self.tr('CO2 electricity total grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/electricity/CO2_electricity_grid.qml')))
             layerNames.append((self.tr('CO2 buildings electricity grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/electricity/CO2_buildings_electricity_grid.qml')))
@@ -3262,8 +3282,8 @@ class YKRTool:
             group = rootGroup.addGroup(groupName)
 
             uri = QgsDataSourceUri()
-            uri.setConnection(self.connParams['host'], self.connParams['port'],\
-                self.connParams['database'], self.connParams['user'], self.connParams['password'])
+            uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+                self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
             uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
             for name in layerNames:
@@ -3286,10 +3306,10 @@ class YKRTool:
         return layerNames
 
 
-    def visualizeThermoEmissions(self, rootGroup, uid, outputSchemaName, outputTableName):
+    def visualizeThermoEmissions(self, rootGroup, uid, outputSchemaName, outputTableName, visualizationsDialog):
         layerNames = []
     
-        if self.mainDialog.checkBoxVisualizeThermoEmissions.isChecked():
+        if visualizationsDialog.checkBoxVisualizeThermoEmissions.isChecked():
             layerNames.append((self.tr('CO2 buildings thermo sources grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/thermo/CO2_buildings_thermo_sources_grid.qml')))
             layerNames.append((self.tr('CO2 buildings thermo total grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/thermo/CO2_buildings_thermo_grid.qml')))
             layerNames.append((self.tr('CO2 buildings water heating grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/thermo/CO2_buildings_water_heating_grid.qml')))
@@ -3302,8 +3322,8 @@ class YKRTool:
             group = rootGroup.addGroup(groupName)
 
             uri = QgsDataSourceUri()
-            uri.setConnection(self.connParams['host'], self.connParams['port'],\
-                self.connParams['database'], self.connParams['user'], self.connParams['password'])
+            uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+                self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
             uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
             for name in layerNames:
@@ -3326,10 +3346,10 @@ class YKRTool:
         return layerNames
 
 
-    def visualizeTrafficEmissions(self, rootGroup, uid, outputSchemaName, outputTableName):
+    def visualizeTrafficEmissions(self, rootGroup, uid, outputSchemaName, outputTableName, visualizationsDialog):
         layerNames = []
     
-        if self.mainDialog.checkBoxVisualizeTrafficEmissions.isChecked():
+        if visualizationsDialog.checkBoxVisualizeTrafficEmissions.isChecked():
             success = self.calculateSumOfPersonalTraffic(outputSchemaName, outputTableName)
 
             if success:
@@ -3346,8 +3366,8 @@ class YKRTool:
                 group = rootGroup.addGroup(groupName)
 
                 uri = QgsDataSourceUri()
-                uri.setConnection(self.connParams['host'], self.connParams['port'],\
-                    self.connParams['database'], self.connParams['user'], self.connParams['password'])
+                uri.setConnection(self.databaseConnection.getConnParams()['host'], self.databaseConnection.getConnParams()['port'],\
+                    self.databaseConnection.getConnParams()['database'], self.databaseConnection.getConnParams()['user'], self.databaseConnection.getConnParams()['password'])
                 uri.setDataSource(outputSchemaName, outputTableName, 'geom')
 
                 for name in layerNames:
@@ -3371,26 +3391,26 @@ class YKRTool:
         return layerNames
 
 
-    def calculateRelativeGeneralEmissions(self, uid, outputSchemaName, outputTableName):
+    def calculateRelativeGeneralEmissions(self, uid, outputSchemaName, outputTableName, visualizationsDialog):
         layerNames = []
 
-        if self.mainDialog.checkBoxCalculateEmissionsPerPerson.isChecked():
+        if visualizationsDialog.checkBoxCalculateEmissionsPerPerson.isChecked():
             success = self.calculateEmissionsPerPerson(outputSchemaName, outputTableName)
             if success:
                 layerNames.append((self.tr('CO2 / pop grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/CO2_pop_grid.qml')))
     
 
-        if self.mainDialog.checkBoxCalculateEmissionsPerJob.isChecked():
+        if visualizationsDialog.checkBoxCalculateEmissionsPerJob.isChecked():
             success = self.calculateEmissionsPerJob(uid, outputSchemaName, outputTableName)
             if success:
                 layerNames.append((self.tr('CO2 / job grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/CO2_job_grid.qml')))
 
-        if self.mainDialog.checkBoxCalculateEmissionsPerPerson.isChecked() and self.mainDialog.checkBoxCalculateEmissionsPerJob.isChecked():
+        if visualizationsDialog.checkBoxCalculateEmissionsPerPerson.isChecked() and visualizationsDialog.checkBoxCalculateEmissionsPerJob.isChecked():
             success = self.calculateEmissionsPerPersonJob(outputSchemaName, outputTableName)
             if success:
                 layerNames.append((self.tr('CO2 / (pop + employ) grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/CO2_pop_job_grid.qml')))
 
-        if self.mainDialog.checkBoxCalculateEmissionsPerFloorSpaceSquares.isChecked():
+        if visualizationsDialog.checkBoxCalculateEmissionsPerFloorSpaceSquares.isChecked():
             success = self.calculateEmissionsPerFloorSpaceSquares(outputSchemaName, outputTableName)
             if success:
                 layerNames.append((self.tr('CO2 / floor space squares grid') + ' {}'.format(uid), os.path.join(self.plugin_dir, 'docs/CO2_floor_space_squares_grid.qml')))
@@ -3418,10 +3438,9 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
 
-        conn = None
 
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculateElectricityEmissionsPerPerson(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3432,16 +3451,16 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
@@ -3468,10 +3487,8 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
 
-        conn = None
-
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculateThermoEmissionsPerPerson(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3482,16 +3499,16 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
@@ -3554,10 +3571,8 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
 
-        conn = None
-
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculateRelativeTrafficEmissionsToDatabase(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3568,23 +3583,23 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
         return True
 
     def calculatePopJobMix(self, outputSchemaName, outputTableName, retriesLeft=3):
-        md = self.mainDialog
+
         queries = []
 
         query = "ALTER TABLE " + outputSchemaName + ".\"" + outputTableName + "\" ADD COLUMN pop_per_popjob_percentage numeric(10, 1)"
@@ -3596,10 +3611,8 @@ class YKRTool:
         queries.append(query)
 
 
-        conn = None
-
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculatePopJobMix(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3610,16 +3623,16 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
@@ -3628,7 +3641,7 @@ class YKRTool:
 
 
     def calculateEmissionsPerFloorSpaceSquares(self, outputSchemaName, outputTableName, retriesLeft=3):
-        md = self.mainDialog
+        
         queries = []
 
         query = "ALTER TABLE " + outputSchemaName + ".\"" + outputTableName + "\" ADD COLUMN sum_yhteensa_tco2_per_kem real"
@@ -3639,10 +3652,9 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
 
-        conn = None
 
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculateEmissionsPerFloorSpaceSquares(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3653,16 +3665,16 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
@@ -3670,7 +3682,7 @@ class YKRTool:
 
 
     def calculateEmissionsPerPersonJob(self, outputSchemaName, outputTableName, retriesLeft=3):
-        md = self.mainDialog
+        
         queries = []
 
         query = "ALTER TABLE " + outputSchemaName + ".\"" + outputTableName + "\" ADD COLUMN sum_yhteensa_tco2_per_as_tp real"
@@ -3681,10 +3693,9 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
         
-        conn = None
 
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculateEmissionsPerPersonJob(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3695,23 +3706,23 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
         return True
 
     def calculateEmissionsPerPerson(self, outputSchemaName, outputTableName, retriesLeft=3):
-        md = self.mainDialog
+        
         queries = []
 
         query = "ALTER TABLE " + outputSchemaName + ".\"" + outputTableName + "\" ADD COLUMN sum_yhteensa_tco2_per_asukas real"
@@ -3722,10 +3733,9 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
 
-        conn = None
 
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculateEmissionsPerPerson(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3736,16 +3746,16 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
@@ -3753,7 +3763,7 @@ class YKRTool:
 
 
     def calculateEmissionsPerJob(self, uid, outputSchemaName, outputTableName, retriesLeft=3):
-        md = self.mainDialog
+        
         queries = []
 
         query = "ALTER TABLE " + outputSchemaName + ".\"" + outputTableName + "\" ADD COLUMN sum_yhteensa_tco2_per_tp real"
@@ -3764,10 +3774,9 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
 
-        conn = None
 
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculateEmissionsPerJob(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3778,20 +3787,20 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
-        conn.commit()
+        self.databaseConnection.commit()
 
         return True
 
@@ -3951,10 +3960,9 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
 
-        conn = None
 
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.zeroCO2inNokianMyllySquare(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -3965,19 +3973,19 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
-        conn.commit()
+        self.databaseConnection.commit()
 
         return True
 
@@ -3994,10 +4002,8 @@ class YKRTool:
         # QgsMessageLog.logMessage("query: " + query, 'YKRTool', Qgis.Info)
         queries.append(query)
 
-        conn = None
-
         try:
-            conn = createDbConnection(self.connParams)
+            self.databaseConnection.createDbConnection(self.databaseConnection.getConnParams())
         except Exception as e:
             if retriesLeft > 0:
                 return self.calculateSumOfPersonalTraffic(outputSchemaName, outputTableName, retriesLeft - 1)
@@ -4008,16 +4014,16 @@ class YKRTool:
                 return False
 
         try:
-            cur = conn.cursor()
+            cur = self.databaseConnection.cursor()
             for query in queries:
                 cur.execute(query)
-                conn.commit()
+                self.databaseConnection.commit()
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in modifying the results table ') + "{}".format(query),
                 str(e), Qgis.Warning, duration=0)
-            conn.rollback()
-            conn.close()
+            self.databaseConnection.rollback()
+            self.databaseConnection.close()
 
             return False
 
@@ -4037,27 +4043,27 @@ class YKRTool:
         #     if not table: continue
         #     try:
         #         self.cur.execute('DROP TABLE user_input."{}"'.format(table.lower()))
-        #         self.conn.commit()
+        #         self.databaseConnection.commit()
         #     except Exception as e:
         #         self.iface.messageBar().pushMessage(
         #              self.tr('Error in removing temporary table ') + '{}'.format(table),
         #             str(e), Qgis.Warning, duration=0)
-        #         self.conn.rollback()
+        #         self.databaseConnection.rollback()
 
-        if self.conn != None:
-            self.conn.close()
+        # self.databaseConnection.close()
 
     def postError(self):
         '''Called after querytask is terminated. Closes session'''
         try:
-            self.cur.execute('UPDATE user_output.sessions_v2 SET results_table_name = NULL WHERE sid = %s', (self.sessionParams['uuid'],))
-            self.conn.commit()
-            self.cur.execute('DROP TABLE IF EXISTS user_input."ykr_{}"'.format(self.sessionParams['uuid']))
+            cursor = self.databaseConnection.cursor()
+            cursor.execute('UPDATE user_output.sessions_v2 SET results_table_name = NULL WHERE sid = %s', (self.sessionParams['uuid'],))
+            self.databaseConnection.commit()
+            cursor.execute('DROP TABLE IF EXISTS user_input."ykr_{}"'.format(self.sessionParams['uuid']))
         except Exception as e:
             self.iface.messageBar().pushMessage(
                 self.tr('Error in cleaning up session after error ') + '{}'.format(self.sessionParams['uuid']),
                 str(e), Qgis.Warning, duration=0)
-            self.conn.rollback()
+            self.databaseConnection.rollback()
         self.cleanUpSession()
         self.iface.messageBar().pushMessage(self.tr('Error in performing calculation'),\
             self.tr('See further info in the error log'), Qgis.Critical, duration=0)

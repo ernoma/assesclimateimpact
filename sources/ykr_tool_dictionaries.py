@@ -9,6 +9,7 @@ class YKRToolDictionaries:
 
         self.PredefinedAreas = {
             "fi": {
+                'Koko Suomi': 'user_input.koko_suomi_aoi',
                 'Hervantajärven asuinalueen asemakaava (nro 8192)': 'user_input.ak_hervantajarven_asuinalue_8192',
                 'Nurmi-Sorila - karkea': 'user_input.nurmi_sorila_rajaus_karkea_3067',
                 # 'Tampereen kaupunkiseutu (2021)': 'user_input.tre_seutu_kunnat',
@@ -23,9 +24,11 @@ class YKRToolDictionaries:
                 'Tampere (2.4.2021)': 'user_input.tre_seutu_kunta_tampere',
                 'Vesilahti (2.4.2021)': 'user_input.tre_seutu_kunta_vesilahti',
                 'Ylöjärvi (2.4.2021)': 'user_input.tre_seutu_kunta_ylojarvi',
+                'Eurooppaa': 'user_input.eurooppaa',
                 'Tre ksoyk (yk048)': 'user_input.tre_ksoyk'
             },
             "en": {
+                'Whole Finland': 'user_input.koko_suomi_aoi',
                 'Hervantajärven asuinalueen asemakaava (nro 8192)': 'user_input.ak_hervantajarven_asuinalue_8192',
                 'Nurmi-Sorila - rough': 'user_input.nurmi_sorila_rajaus_karkea_3067',
                 # 'Tampere City Region (2021)': 'user_input.tre_seutu_kunnat',
@@ -40,6 +43,7 @@ class YKRToolDictionaries:
                 'Tampere (2.4.2021)': 'user_input.tre_seutu_kunta_tampere',
                 'Vesilahti (2.4.2021)': 'user_input.tre_seutu_kunta_vesilahti',
                 'Ylöjärvi (2.4.2021)': 'user_input.tre_seutu_kunta_ylojarvi',
+                'Europe or so': 'user_input.eurooppaa',
                 'Tre ksoyk (yk048)': 'user_input.tre_ksoyk'
             }
         }
@@ -77,6 +81,9 @@ class YKRToolDictionaries:
 
         self.PredefinedFutureZoningAreas = {
             "fi": {
+                'Skenaario A, seudun kuntayhtymä (10.11.2026)': 'user_input.kt_seutu_skenaario_a_20261110',
+                'Skenaario B, seudun kuntayhtymä (10.11.2026)': 'user_input.kt_seutu_skenaario_b_20261110',
+                'Skenaario C, seudun kuntayhtymä (10.11.2026)': 'user_input.kt_seutu_skenaario_c_20261110',
                 'Tre asemakaavoitusohjelma 2025-2029 (17.10.2024)': 'user_input.kt_ak_25_29_20241017_dev',
                 'Tre asemakaavoitusohjelma 2024-2028 (20.10.2023)': 'user_input.kt_ak_24_28_20231020_dev',
                 'Tre asemakaavoitusohjelma 2023-2027 (13.12.2022)': 'user_input.kt_ak_23_27_20221213_dev',
@@ -84,6 +91,9 @@ class YKRToolDictionaries:
                 'Nurmi-Sorila - yk049, valtuustokausi 2017-2021 - kaavaluonnos': 'user_input.kt_nurmi_sorila'
             },
             "en": {
+                'Scenario A, Tampere city region (10.11.2026)': 'user_input.kt_seutu_skenaario_a_20261110',
+                'Scenario B, Tampere city region (10.11.2026)': 'user_input.kt_seutu_skenaario_b_20261110',
+                'Scenario C, Tampere city region (10.11.2026)': 'user_input.kt_seutu_skenaario_c_20261110',
                 'Tre detailed land use planning program 2025-2029 (17.10.2024)': 'user_input.kt_ak_25_29_20241017_dev',
                 'Tre detailed land use planning program 2024-2028 (20.10.2023)': 'user_input.kt_ak_24_28_20231020_dev',
                 'Tre detailed land use planning program 2023-2027 (13.12.2022)': 'user_input.kt_ak_23_27_20221213_dev',
@@ -96,46 +106,52 @@ class YKRToolDictionaries:
         self.PITKOScenarios = {
             "fi": {
                 "static": "static",
-                "kasvu": "kasvu",
-                "wem": "wem",
-                "eu80": "eu80",
-                "muutos": "muutos",
-                "saasto": "saasto",
-                "pysahdys": "pysahdys"
+                "wemp": "wemp",
+                "wemh": "wemh",
+                "weml": "weml"
+                # "kasvu": "kasvu",
+                # "wem": "wem",
+                # "eu80": "eu80",
+                # "muutos": "muutos",
+                # "saasto": "saasto",
+                # "pysahdys": "pysahdys"
             },
             "en": {
                 "static": "static",
-                "growth": "kasvu",
-                "wem": "wem", 
-                "eu80": "eu80", 
-                "change": "muutos", 
-                "saving": "saasto", 
-                "stagnation": "pysahdys"
+                "wemp": "wemp",
+                "wemh": "wemh",
+                "weml": "weml"
+                # "growth": "kasvu",
+                # "wem": "wem", 
+                # "eu80": "eu80", 
+                # "change": "muutos", 
+                # "saving": "saasto", 
+                # "stagnation": "pysahdys"
             }
         }
 
 
-        self.electricityEmissionClasses = {
-            "fi": {
-                "tuotanto": "tuotanto",
-                "hankinta": "hankinta"
-            },
-            "en": {
-                "production": "tuotanto",
-                "purchase": "hankinta"
-            }
-        }
+        # self.electricityEmissionClasses = {
+        #     "fi": {
+        #         "tuotanto": "tuotanto",
+        #         "hankinta": "hankinta"
+        #     },
+        #     "en": {
+        #         "production": "tuotanto",
+        #         "purchase": "hankinta"
+        #     }
+        # }
 
-        self.emissionAllocationMethod = {
-            "fi": {
-                'Energiamenetelmä': 'em',
-                'Hyödynjakomenetelmä': 'hjm'
-            },
-            "en": {
-                'Energy method': 'em',
-                'Benefits division method': 'hjm'
-            },
-        }
+        # self.emissionAllocationMethod = {
+        #     "fi": {
+        #         'Energiamenetelmä': 'em',
+        #         'Hyödynjakomenetelmä': 'hjm'
+        #     },
+        #     "en": {
+        #         'Energy method': 'em',
+        #         'Benefits division method': 'hjm'
+        #     },
+        # }
 
         # self.electricityEmissionClass = {
         #     'Tuotanto': 'tuotanto',
@@ -387,61 +403,61 @@ class YKRToolDictionaries:
     ##
     ##
             
-    def getEmissionAllocationMethodNames(self):
-        if self.locale not in self.emissionAllocationMethod:
-            return self.emissionAllocationMethod["en"].keys()
-        else:
-            return self.emissionAllocationMethod[self.locale].keys()
+    # def getEmissionAllocationMethodNames(self):
+    #     if self.locale not in self.emissionAllocationMethod:
+    #         return self.emissionAllocationMethod["en"].keys()
+    #     else:
+    #         return self.emissionAllocationMethod[self.locale].keys()
 
 
-    def getEmissionAllocationMethodShortName(self, emissionAllocationMethodUserFriendlyName):
-        if self.locale not in self.emissionAllocationMethod:
-            return self.emissionAllocationMethod["en"][emissionAllocationMethodUserFriendlyName]
-        else:
-            return self.emissionAllocationMethod[self.locale][emissionAllocationMethodUserFriendlyName]
+    # def getEmissionAllocationMethodShortName(self, emissionAllocationMethodUserFriendlyName):
+    #     if self.locale not in self.emissionAllocationMethod:
+    #         return self.emissionAllocationMethod["en"][emissionAllocationMethodUserFriendlyName]
+    #     else:
+    #         return self.emissionAllocationMethod[self.locale][emissionAllocationMethodUserFriendlyName]
 
-    def getPredefinedEmissionAllocationMethodName(self, EmissionAllocationMethodName):
-        if self.locale not in self.emissionAllocationMethod:
-            key_list = list(self.emissionAllocationMethod["en"].keys())
-            val_list = list(self.emissionAllocationMethod["en"].values())
-        else:
-            key_list = list(self.emissionAllocationMethod[self.locale].keys())
-            val_list = list(self.emissionAllocationMethod[self.locale].values())
+    # def getPredefinedEmissionAllocationMethodName(self, EmissionAllocationMethodName):
+    #     if self.locale not in self.emissionAllocationMethod:
+    #         key_list = list(self.emissionAllocationMethod["en"].keys())
+    #         val_list = list(self.emissionAllocationMethod["en"].values())
+    #     else:
+    #         key_list = list(self.emissionAllocationMethod[self.locale].keys())
+    #         val_list = list(self.emissionAllocationMethod[self.locale].values())
 
-        try:
-            position = val_list.index(EmissionAllocationMethodName)
-        except ValueError as e:
-            return EmissionAllocationMethodName
+    #     try:
+    #         position = val_list.index(EmissionAllocationMethodName)
+    #     except ValueError as e:
+    #         return EmissionAllocationMethodName
 
-        return key_list[position]
+    #     return key_list[position]
 
 
-    def getElectricityTypeNames(self):
-        if self.locale not in self.electricityEmissionClasses:
-            return self.electricityEmissionClasses["en"].keys()
-        else:
-            return self.electricityEmissionClasses[self.locale].keys()
+    # def getElectricityTypeNames(self):
+    #     if self.locale not in self.electricityEmissionClasses:
+    #         return self.electricityEmissionClasses["en"].keys()
+    #     else:
+    #         return self.electricityEmissionClasses[self.locale].keys()
 
-    def getElectricityTypeShortName(self, userFriendlyName):
-        if self.locale not in self.electricityEmissionClasses:
-            return self.electricityEmissionClasses["en"][userFriendlyName]
-        else:
-            return self.electricityEmissionClasses[self.locale][userFriendlyName]
+    # def getElectricityTypeShortName(self, userFriendlyName):
+    #     if self.locale not in self.electricityEmissionClasses:
+    #         return self.electricityEmissionClasses["en"][userFriendlyName]
+    #     else:
+    #         return self.electricityEmissionClasses[self.locale][userFriendlyName]
     
-    def getPredefinedElectricityTypeName(self, ElectricityTypeName):
-        if self.locale not in self.electricityEmissionClasses:
-            key_list = list(self.electricityEmissionClasses["en"].keys())
-            val_list = list(self.electricityEmissionClasses["en"].values())
-        else:
-            key_list = list(self.electricityEmissionClasses[self.locale].keys())
-            val_list = list(self.electricityEmissionClasses[self.locale].values())
+    # def getPredefinedElectricityTypeName(self, ElectricityTypeName):
+    #     if self.locale not in self.electricityEmissionClasses:
+    #         key_list = list(self.electricityEmissionClasses["en"].keys())
+    #         val_list = list(self.electricityEmissionClasses["en"].values())
+    #     else:
+    #         key_list = list(self.electricityEmissionClasses[self.locale].keys())
+    #         val_list = list(self.electricityEmissionClasses[self.locale].values())
 
-        try:
-            position = val_list.index(ElectricityTypeName)
-        except ValueError as e:
-            return ElectricityTypeName
+    #     try:
+    #         position = val_list.index(ElectricityTypeName)
+    #     except ValueError as e:
+    #         return ElectricityTypeName
 
-        return key_list[position]
+    #     return key_list[position]
 
     
     def getPredefinedUrbanRuralZoningAreaKeys(self):
@@ -471,3 +487,28 @@ class YKRToolDictionaries:
 
         return key_list[position]
     
+
+    def createMunicipalitiesArrayString(self, kangasala, lempaala, nokia, orivesi, pirkkala, tampere, vesilahti, ylojarvi):
+        municipalitiesArrayString = '' #'array[837]',
+
+        if kangasala:
+            municipalitiesArrayString += self.getMunicipalityCode('Kangasala') + ','
+        if lempaala:
+            municipalitiesArrayString += self.getMunicipalityCode('Lempaala') + ','
+        if nokia:
+            municipalitiesArrayString += self.getMunicipalityCode('Nokia') + ','
+        if orivesi:
+            municipalitiesArrayString += self.getMunicipalityCode('Orivesi') + ','
+        if pirkkala:
+            municipalitiesArrayString += self.getMunicipalityCode('Pirkkala') + ','
+        if tampere:
+            municipalitiesArrayString += self.getMunicipalityCode('Tampere') + ','
+        if vesilahti:
+            municipalitiesArrayString += self.getMunicipalityCode('Vesilahti') + ','
+        if ylojarvi:
+            municipalitiesArrayString += self.getMunicipalityCode('Ylojarvi') + ','
+
+        if municipalitiesArrayString == '':
+            municipalitiesArrayString = '211,418,536,562,604,837,922,980,'
+
+        return 'array[' + municipalitiesArrayString[:-1] + ']'

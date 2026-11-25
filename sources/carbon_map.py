@@ -92,6 +92,8 @@ class CarbonMap:
         # QgsMessageLog.logMessage(session_data, 'Carbon Map (YKRTool)', Qgis.Info)
 
         json_data = json.loads(session_data)
+        while isinstance(json_data, str):   # puretaan niin monta kertaa kuin tarvitaan
+            json_data = json.loads(json_data)
 
         save_path = cmDialog.mQgsFileWidgetDataLocation.filePath()
         if save_path != "":
@@ -99,10 +101,12 @@ class CarbonMap:
 
         confTypes = ["planConfs", "externalPlanConfs"]
 
+        shouldStop = False
+
         for confType in confTypes:
             for key in json_data["state"][confType].keys():
                 data = json_data["state"][confType][key]
-                if data["status"] != "fetching":
+                if "state" in data and data["state"] == "idle":
                     simpleResponseData = self.processDataToSimpleFeatures(data)
                     report_data = json.dumps(simpleResponseData)
                     completeNameTotals, completeNameAreas = self.saveReportData(report_data, save_path)
@@ -110,6 +114,11 @@ class CarbonMap:
 
                     complexResponseData = self.processDataToComplexFeatures(report_data)
                     self.saveReportDataWithYearAttributeFeatures(complexResponseData, save_path)
+                    
+                    shouldStop = True
+                    break
+            if shouldStop:
+                break
 
 
     def downloadData(self):
@@ -244,9 +253,6 @@ class CarbonMap:
         # layer = QgsVectorLayer(json.dumps(layerData), layer_name, 'memory')
         layer = QgsVectorLayer(completeNameTotals, layer_name,"ogr")
 
-        QgsProject.instance().addMapLayer(layer, False)
-        rootGroup.addLayer(layer)
-
         ##
         ## Areas
         ##
@@ -272,7 +278,9 @@ class CarbonMap:
         
             symbology_path = os.path.join(self.plugin_dir, 'docs', 'carbon_map', 'carbon_total_change.qml')
             layer_area_total.loadNamedStyle(symbology_path)
-            # renderer = layer_area_total.renderer()
+            renderer = layer_area_total.renderer()
+            attrName = 'carbon_total_change_planned_' + str(first_year) + '_2030'
+            renderer.setClassAttribute(attrName)
             # # QgsMessageLog.logMessage(str(renderer.type()), 'Carbon Map (YKRTool)', Qgis.Info)
             # if renderer.type() == 'graduatedSymbol':
             #     renderer.updateClasses(layer_area_total, renderer.mode(), len(renderer.ranges()))
@@ -294,6 +302,9 @@ class CarbonMap:
 
             symbology_path = os.path.join(self.plugin_dir, 'docs', 'carbon_map', 'carbon_ha_change.qml')
             layer_area_ha.loadNamedStyle(symbology_path)
+            renderer = layer_area_ha.renderer()
+            attrName = 'carbon_ha_change_planned_' + str(first_year) + '_2030'
+            renderer.setClassAttribute(attrName)
             # field = QgsField('Ocarbon_ha_planned_' + str(first_year), QVariant.Double)
             # layer_area_ha.addExpressionField(' ("ground_carbon_ha_planned_' + str(first_year) + '" + "bio_carbon_ha_planned_' + str(first_year) + '") ', field)
             # field = QgsField('Ocarbon_ha_planned_2030', QVariant.Double)
@@ -301,6 +312,9 @@ class CarbonMap:
             # field = QgsField('Ocarbon_ha_change_planned_' + str(first_year) + '_2030', QVariant.Double)
             # layer_area_ha.addExpressionField(' ("ground_carbon_ha_planned_2030" + "bio_carbon_ha_planned_2030") - ("ground_carbon_ha_planned_' + str(first_year) + '" + "bio_carbon_ha_planned_' + str(first_year) + '") ', field)
             layer_area_ha.triggerRepaint()  
+
+        QgsProject.instance().addMapLayer(layer, False)
+        rootGroup.addLayer(layer)
 
         # for name in layerNames:
             #     layer = QgsVectorLayer(uri.uri(False), name[0], 'postgres')

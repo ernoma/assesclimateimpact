@@ -1,0 +1,337 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Dialog</class>
+ <widget class="QDialog" name="Dialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1104</width>
+    <height>1128</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Visualizations - Urban Infrastructure CHG Emission Estimation Tool for Tampere City Region</string>
+  </property>
+  <property name="locale">
+   <locale language="English" country="UnitedStates"/>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout_8">
+   <item>
+    <layout class="QVBoxLayout" name="mainLayout">
+     <item>
+      <layout class="QVBoxLayout" name="verticalLayout_9">
+       <item>
+        <layout class="QFormLayout" name="formLayout"/>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <widget class="QgsCollapsibleGroupBox" name="advancedBox">
+       <property name="toolTip">
+        <string>All the advanced settings affect both the present day and future emissions calculation. None of the available options slows the calculation significantly.</string>
+       </property>
+       <property name="title">
+        <string>Create Visualizations</string>
+       </property>
+       <property name="collapsed">
+        <bool>false</bool>
+       </property>
+       <property name="saveCollapsedState">
+        <bool>false</bool>
+       </property>
+       <layout class="QVBoxLayout" name="verticalLayout_5">
+        <item>
+         <layout class="QFormLayout" name="formLayout_2">
+          <item row="0" column="0">
+           <layout class="QFormLayout" name="formLayout_6"/>
+          </item>
+          <item row="0" column="1">
+           <layout class="QHBoxLayout" name="horizontalLayout_2"/>
+          </item>
+          <item row="1" column="0">
+           <widget class="QCheckBox" name="checkBoxCalculateEmissionsPerPerson">
+            <property name="toolTip">
+             <string>QGIS layer will be created where CO2 emissions have been divided with population count</string>
+            </property>
+            <property name="text">
+             <string>Visualize Emissions Per Capita</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QCheckBox" name="checkBoxCalculateEmissionsPerJob">
+            <property name="toolTip">
+             <string>QGIS layer will be created where CO2 emissions have been divided with worker count</string>
+            </property>
+            <property name="text">
+             <string>Visualize Emissions Per Worker</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QCheckBox" name="checkBoxCalculateEmissionsPerFloorSpaceSquares">
+            <property name="toolTip">
+             <string>QGIS layer will be created where CO2 emissions have been divided with floor square meters</string>
+            </property>
+            <property name="text">
+             <string>Visualize Emissions Per Floor Squares (m2)</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="0">
+           <widget class="QCheckBox" name="checkBoxVisualizeTrafficEmissions">
+            <property name="toolTip">
+             <string>QGIS layers will be created where total traffic CO2 emissions as well as more detailed traffic CO2 emissions are shown</string>
+            </property>
+            <property name="text">
+             <string>Visualize Traffic Emissions</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="5" column="0">
+           <widget class="QCheckBox" name="checkBoxVisualizeThermoEmissions">
+            <property name="toolTip">
+             <string>QGIS layers will be created where total heating CO2 emissions as well as more detailed heating CO2 emissions are shown</string>
+            </property>
+            <property name="text">
+             <string>Visualize Buildings Thermo Emissions</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="6" column="0">
+           <widget class="QCheckBox" name="checkBoxVisualizeElectricityConsumptionEmissions">
+            <property name="toolTip">
+             <string>QGIS layers will be created where total electricity CO2 emissions as well as more detailed electricity CO2 emissions are shown</string>
+            </property>
+            <property name="text">
+             <string>Visualize Electricity Consumption Emissions</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="7" column="0">
+           <widget class="QCheckBox" name="checkBoxVisualizePopJobMix">
+            <property name="toolTip">
+             <string>QGIS layer will be created where division between population and work place count is shown</string>
+            </property>
+            <property name="text">
+             <string>Visualize Mix of Population and Jobs</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="8" column="0">
+           <widget class="QCheckBox" name="checkBoxVisualizeGoodZonesForPopJobDensityAndSustainableTransport">
+            <property name="toolTip">
+             <string>QGIS layer will be created where the most CO2 sustainable urban development zones are shown</string>
+            </property>
+            <property name="text">
+             <string>Visualize Best Zones for New Population and Jobs</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="10" column="0">
+           <widget class="QCheckBox" name="checkBoxVisualizeFloorSpaceRatio">
+            <property name="toolTip">
+             <string>QGIS layer will be created where the UZ squares with building floor space ratio with at least 0,2 are included in same class</string>
+            </property>
+            <property name="text">
+             <string>Visualize Floor Space Ratio</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="11" column="0">
+           <widget class="QCheckBox" name="checkBoxVisualizeSustainableUrbanStructure">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="toolTip">
+             <string>Not currently implemented</string>
+            </property>
+            <property name="text">
+             <string>Visualize Sustainable Urban Structure Using YRK Car Ownership Data:</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="11" column="1">
+           <widget class="QgsMapLayerComboBox" name="mMapLayerComboBoxYKRCarOwnershipData">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="toolTip">
+             <string>Not currently implemented</string>
+            </property>
+           </widget>
+          </item>
+          <item row="12" column="0">
+           <widget class="QCheckBox" name="checkBoxAllowOtherUsersToUseSustainableUrbanStructureTable">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="toolTip">
+             <string>Not currently implemented</string>
+            </property>
+            <property name="text">
+             <string>Allow other users access to the urban structure data table in the database</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="13" column="0">
+           <widget class="QCheckBox" name="checkBoxCreateYKRZoneSummaryStats">
+            <property name="toolTip">
+             <string>If checked a few yearly summary statistics will be calculated for YKR zones and summary table names stored to sessions_v2 table</string>
+            </property>
+            <property name="text">
+             <string>Create YKR Zone Summary statistics</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="14" column="0">
+           <widget class="QCheckBox" name="checkBoxAddQuickchartIoLinksOfRelativeEmissionsByZone">
+            <property name="toolTip">
+             <string>Static bar graph will be created (URL)</string>
+            </property>
+            <property name="text">
+             <string>Add Quickchart.io Links of Relative Emissions By Zone to the Results Table</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="15" column="0">
+           <widget class="QCheckBox" name="checkBoxAddQuickchartIoLinksOfZoneSquaresAndPopJobPercentagesOfTotalByZone">
+            <property name="toolTip">
+             <string>Static bar graph will be created (URL)</string>
+            </property>
+            <property name="text">
+             <string>Add Quickchart.io Links of Zone Squares and Pop + Job as Percentages of Total By Zone</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <spacer name="verticalSpacer">
+       <property name="orientation">
+        <enum>Qt::Vertical</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>20</width>
+         <height>40</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="menuLayout">
+       <item>
+        <widget class="QDialogButtonBox" name="buttonBox">
+         <property name="orientation">
+          <enum>Qt::Horizontal</enum>
+         </property>
+         <property name="standardButtons">
+          <set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok</set>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>QgsCollapsibleGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>qgscollapsiblegroupbox.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>QgsMapLayerComboBox</class>
+   <extends>QComboBox</extends>
+   <header>qgsmaplayercombobox.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>buttonBox</sender>
+   <signal>accepted()</signal>
+   <receiver>Dialog</receiver>
+   <slot>accept()</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>248</x>
+     <y>254</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>157</x>
+     <y>274</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>buttonBox</sender>
+   <signal>rejected()</signal>
+   <receiver>Dialog</receiver>
+   <slot>reject()</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>316</x>
+     <y>260</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>286</x>
+     <y>274</y>
+    </hint>
+   </hints>
+  </connection>
+ </connections>
+ <buttongroups>
+  <buttongroup name="buttonGroupAreaOfInterest"/>
+ </buttongroups>
+</ui>
